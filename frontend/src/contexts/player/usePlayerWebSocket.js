@@ -23,6 +23,16 @@ export function usePlayerWebSocket({
                     if (data.active_downloads) {
                         setActiveDownloads(data.active_downloads);
                     }
+                    if (data.type === 'job.completed') {
+                        if (data.status === 'succeeded') {
+                            const songName = data.title || data.query;
+                            const artistName = data.artist ? ` by ${data.artist}` : '';
+                            toast.success(`🎵 Downloaded "${songName}"${artistName}`);
+                        } else if (data.status === 'failed') {
+                            const songName = data.title || data.query;
+                            toast.error(`❌ Failed to download "${songName}": ${data.error || 'Unknown error'}`);
+                        }
+                    }
                     if (data.type === 'playback.session' && data.session_id && data.session_id === sessionIdRef.current) {
                         if (data.queue) {
                             syncSessionState(data);

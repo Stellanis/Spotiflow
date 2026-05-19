@@ -104,7 +104,9 @@ class DownloaderService:
             return {"status": "error", "message": "yt_dlp is not installed"}
 
         # Use a temporary filename to avoid issues with special characters in YouTube titles
-        temp_filename = f'{self.download_path}/temp_{query.replace(" ", "_")}.%(ext)s'
+        from utils import sanitize_filename
+        sanitized_query = sanitize_filename(query)
+        temp_filename = f'{self.download_path}/temp_{sanitized_query.replace(" ", "_")}.%(ext)s'
         
         ydl_opts = {
             'format': 'bestaudio/best',

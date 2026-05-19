@@ -55,11 +55,42 @@ class DownloadCoordinator:
 
     def mark_success(self, job_id, payload=None):
         mark_job_succeeded(job_id, payload)
+        try:
+            from database import get_job
+            from services.websocket_manager import manager
+            job = get_job(job_id)
+            if job and job.get("job_type") == "download":
+                manager.broadcast_sync({
+                    "type": "job.completed",
+                    "status": "succeeded",
+                    "job_id": job_id,
+                    "title": job.get("title"),
+                    "artist": job.get("artist"),
+                    "query": job.get("query")
+                })
+        except Exception:
+            pass
 
     def mark_failed(self, job_id, error_message, payload=None, retry=False):
         if retry:
             increment_job_retry(job_id)
         mark_job_failed(job_id, error_message, payload)
+        try:
+            from database import get_job
+            from services.websocket_manager import manager
+            job = get_job(job_id)
+            if job and job.get("job_type") == "download":
+                manager.broadcast_sync({
+                    "type": "job.completed",
+                    "status": "failed",
+                    "job_id": job_id,
+                    "title": job.get("title"),
+                    "artist": job.get("artist"),
+                    "query": job.get("query"),
+                    "error": error_message
+                })
+        except Exception:
+            pass
 
 
 download_coordinator = DownloadCoordinator()
