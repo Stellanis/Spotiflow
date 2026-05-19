@@ -181,8 +181,8 @@ class DownloaderService:
                         # Handle Cover Art
                         if image_url:
                             try:
-                                import requests
-                                response = requests.get(image_url)
+                                import httpx
+                                response = httpx.get(image_url, timeout=10)
                                 if response.status_code == 200:
                                     audio.add(APIC(
                                         encoding=3,

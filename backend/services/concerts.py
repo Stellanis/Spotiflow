@@ -1,4 +1,4 @@
-import requests
+import httpx
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -13,7 +13,8 @@ from core import lastfm_service
 
 class ConcertService:
     def __init__(self):
-        pass
+        self._geo_cache = {}
+        self.client = httpx.Client(timeout=10)
 
     @property
     def tm_api_key(self):
@@ -29,9 +30,6 @@ class ConcertService:
         """
         return get_cached_concerts(city)
 
-
-
-    
     def sync_concerts(self, city=None, radius=None):
         """
         Deep fetch from APIs and update cache.
@@ -39,10 +37,7 @@ class ConcertService:
         City/Radius are ignored for the fetch (we get everything), 
         but kept in signature for compatibility/future use.
         """
-        # Get user artists (Top 150 to stay safe with rate limits)
-        # 150 * 1 call = 150 calls. Safe.
-        
-        # 0. Get Favorite Artists (Priority 1)
+        # Get Favorite Artists (Priority 1)
         favorite_artists = get_favorite_artists()
         
         # 1. Get Local DB Artists with counts
@@ -60,10 +55,8 @@ class ConcertService:
             except Exception as e:
                 print(f"Error fetching Last.fm artists for sync: {e}")
 
-
         # Smart Merge Algorithm
         # Goal: Top 300 artists by playcount, but Favorites always included.
-        
         artist_scores = {}
         
         # A. Process Last.fm Data
@@ -110,33 +103,35 @@ class ConcertService:
         # Merge lists and remove duplicates based on Artist + Date
         all_events = self._deduplicate(tm_events + bit_events)
         
-        # 4. Sequential Geocoding for Missing Coordinates
-        # Performed here to respect Nominatim rate limits (1 req/sec)
+        # 4. Geocoding with double-layer (in-memory + database) cache
         import time
-        print(f"Starting sequential geocoding for {len(all_events)} events...")
+        print(f"Starting optimized geocoding for {len(all_events)} events...")
         for event in all_events:
             if event['lat'] is None or event['lng'] is None:
-               city = event.get('city')
-               if city and city != "Unknown City":
-                   query = city
+               city_name = event.get('city')
+               if city_name and city_name != "Unknown City":
+                   query = city_name
                    if event.get('country') and event.get('country') != "Unknown":
                        query += f", {event['country']}"
                    
-                   # Try venue-specific search first for better precision? 
-                   # "Arena-Wien, Wien" works better than just "Wien"
+                   coords = None
+                   was_cached = True
+                   
+                   # Try venue-specific query first
                    if event.get('venue') and event.get('venue') != "Unknown Venue":
                        venue_query = f"{event['venue']}, {query}"
-                       coords = self._get_coordinates(venue_query)
+                       coords, was_cached = self._get_coordinates(venue_query)
                        if not coords:
-                           coords = self._get_coordinates(query) # Fallback to city
+                           coords, was_cached = self._get_coordinates(query) # Fallback to city
                    else:
-                       coords = self._get_coordinates(query)
+                       coords, was_cached = self._get_coordinates(query)
                        
                    if coords:
                        event['lat'] = coords[0]
                        event['lng'] = coords[1]
-                       # Be nice to Nominatim
-                       time.sleep(1.1) 
+                       if not was_cached:
+                           # Rate limit sleep only when a real remote call was made
+                           time.sleep(1.1) 
         
         count = 0
         for event in all_events:
@@ -167,7 +162,7 @@ class ConcertService:
         url = "https://app.ticketmaster.com/discovery/v2/events.json"
         params = {
             "apikey": self.tm_api_key,
-            "keyword": artist, # Precise artist search, or use attractionId if we had it
+            "keyword": artist, # Precise artist search
             "classificationName": "music",
             "size": 20, # Get next 20 shows
             "sort": "date,asc"
@@ -179,8 +174,8 @@ class ConcertService:
             params["unit"] = "km"
         
         try:
-            response = requests.get(url, params=params)
-             # Rate Limit handling?
+            response = self.client.get(url, params=params)
+            # Rate Limit handling
             if response.status_code == 429:
                 return []
             response.raise_for_status()
@@ -192,9 +187,6 @@ class ConcertService:
             events = []
             
             for event in data["_embedded"].get("events", []):
-                # Verify exact artist match or very close? 
-                # TM keyword search is fuzzy. "Pink" might return "Pink Floyd".
-                # We should verify the artist name in attractions matches our artist.
                 is_match = False
                 artist_name = artist # Default to the query artist
                 
@@ -206,17 +198,6 @@ class ConcertService:
                             artist_name = attraction["name"] # Use official casing
                             break
                             
-                if not is_match:
-                    # Strict check on event name?
-                    # If we searched for "Metallica", and event is "Metallica World Tour", that's good.
-                    # If we searched for "Pink" and got "Pink Floyd", that's bad.
-                    # Let's require the artist name to be a distinct word in the event name?
-                    # Or just rely on exact attraction match for now to be safe.
-                    # EXCEPT: Some events might not have attractions listed properly?
-                    # Let's trust attraction match mostly.
-                    # If "attractions" exists but no match, it's likely a different artist.
-                    pass
-
                 if is_match:
                     image_url = event["images"][0]["url"] if event.get("images") else None
                     venue_data = event["_embedded"]["venues"][0] if "venues" in event.get("_embedded", {}) else {}
@@ -265,13 +246,11 @@ class ConcertService:
             return []
 
     def _fetch_ticketmaster_city_dump(self, city, radius, artist_map):
-        # Fetch pages until we find enough or hit limit
-        # This is the "Deep Search"
         events = []
         page = 0
         max_pages = 5 # 5 * 200 = 1000 events scanned
         
-        coords = self._get_coordinates(city)
+        coords = self._get_coordinates(city)[0]
         if not coords:
             return []
 
@@ -289,7 +268,7 @@ class ConcertService:
             }
             
             try:
-                response = requests.get(url, params=params)
+                response = self.client.get(url, params=params)
                 if response.status_code == 429:
                      break
                 response.raise_for_status()
@@ -303,8 +282,6 @@ class ConcertService:
                     break
                     
                 for event in page_events:
-                    # Check if matches ANY user artist
-                    # Optimization: Check attractions first, then name
                     is_match = False
                     artist_name = "Unknown"
 
@@ -324,15 +301,12 @@ class ConcertService:
                             
                     # 2. Check Event Name (Fuzzy)
                     if not is_match:
-                         # Reverse check: Is any of my artists in the event title?
-                         # Only do this if artist name is long enough to avoid false positives (e.g. "A")
-                         # This allows matching "The Taylor Swift Tour" with "Taylor Swift"
-                         for artist_lower, original_name in artist_map.items():
-                             if len(artist_lower) > 2 and artist_lower in event_name_lower:
-                                 is_match = True
-                                 artist_name = original_name
-                                 break
-                         
+                          for artist_lower, original_name in artist_map.items():
+                              if len(artist_lower) > 2 and artist_lower in event_name_lower:
+                                  is_match = True
+                                  artist_name = original_name
+                                  break
+                          
                     if is_match:
                         image_url = event["images"][0]["url"] if event.get("images") else None
                         venue = event["_embedded"]["venues"][0] if "venues" in event.get("_embedded", {}) else {}
@@ -381,14 +355,13 @@ class ConcertService:
         }
         
         try:
-            response = requests.get(url, headers=headers)
-             # 404 means artist not found, which is fine
+            response = self.client.get(url, headers=headers)
+            # 404 means artist not found
             if response.status_code == 404:
                 return []
             response.raise_for_status()
             
             data = response.json()
-            # result might be {errorMessage...} or list
             if isinstance(data, dict) and "errorMessage" in data:
                 return []
                 
@@ -415,12 +388,9 @@ class ConcertService:
                     continue
                 
                 # Parse
-                # Date format: 2025-12-08T19:00:00
                 date_str = event.get("datetime")
                 date_obj = datetime.fromisoformat(date_str) if date_str else None
                 
-                # Attempt to map country name to code if possible, or just use name
-                # BIT returns full name e.g. "Austria", "United States"
                 country = venue.get("country")
                 if country == "United States": country = "US"
                 elif country == "United Kingdom": country = "GB"
@@ -433,7 +403,6 @@ class ConcertService:
                 elif country == "Belgium": country = "BE"
                 elif country == "Czech Republic": country = "CZ"
                 
-                # Fetch image from Last.fm if Bandsintown doesn't provide one (it usually doesn't in this endpoint)
                 image_url = lastfm_service.get_artist_image(artist)
 
                 concert = {
@@ -457,41 +426,65 @@ class ConcertService:
             return artist_events
 
         except Exception as e:
-            # print(f"Error fetching BIT for {artist}: {e}")
             return []
 
     def _deduplicate(self, events):
         # Dedupe by (Artist + Date) roughly
         unique = {}
         for e in events:
-            # Key: artist_date
             key = f"{e['artist']}_{e['date']}".lower()
             if key not in unique:
                 unique[key] = e
             else:
                 current = unique[key]
-                # Prefer event with coordinates
                 current_has_coords = current.get('lat') is not None and current.get('lng') is not None
                 new_has_coords = e.get('lat') is not None and e.get('lng') is not None
                 
                 if not current_has_coords and new_has_coords:
                      unique[key] = e
                 elif current_has_coords and not new_has_coords:
-                     pass # Keep current
+                     pass
                 else:
-                    # Both have coords or both don't. Prefer Ticketmaster.
                     if e['source'] == 'Ticketmaster':
                         unique[key] = e
         return list(unique.values())
 
     def _get_coordinates(self, city):
+        """
+        Geocode city or venue query.
+        Returns: Tuple of (coords_tuple_or_None, was_cached_boolean)
+        """
+        if not city:
+            return None, True
+        if city in self._geo_cache:
+            return self._geo_cache[city], True
+            
+        # L2 Database Cache Lookup
+        try:
+            from database import get_connection
+            with get_connection() as conn:
+                c = conn.cursor()
+                c.execute(
+                    "SELECT lat, lng FROM concerts WHERE (city = ? OR venue = ?) AND lat IS NOT NULL LIMIT 1",
+                    (city, city)
+                )
+                row = c.fetchone()
+                if row:
+                    coords = (row[0], row[1])
+                    self._geo_cache[city] = coords
+                    return coords, True
+        except Exception:
+            pass
+
         if Nominatim is None:
-            return None
+            return None, True
         try:
             geolocator = Nominatim(user_agent="spotify_scrobbler_app")
             location = geolocator.geocode(city)
             if location:
-                return (location.latitude, location.longitude)
+                coords = (location.latitude, location.longitude)
+                self._geo_cache[city] = coords
+                return coords, False
         except Exception as e:
             print(f"Geocoding error: {e}")
-        return None
+        return None, True

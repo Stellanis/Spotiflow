@@ -34,6 +34,11 @@ from .repositories.settings import (
     get_all_settings
 )
 
+from .repositories.image_cache import (
+    get_cached_image,
+    set_cached_image
+)
+
 from .repositories.concerts import (
     add_concert,
     get_cached_concerts,
