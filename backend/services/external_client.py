@@ -1,8 +1,6 @@
 import threading
 import time
-
-import requests
-
+import httpx
 
 class ExternalAPIClient:
     def __init__(self, provider, base_url=None, timeout=10, retries=3, min_interval=0.0):
@@ -11,7 +9,7 @@ class ExternalAPIClient:
         self.timeout = timeout
         self.retries = retries
         self.min_interval = min_interval
-        self.session = requests.Session()
+        self.client = httpx.Client()
         self._lock = threading.Lock()
         self._last_request_at = 0.0
 
@@ -22,7 +20,7 @@ class ExternalAPIClient:
             attempt += 1
             self._respect_rate_limit()
             try:
-                response = self.session.request(
+                response = self.client.request(
                     method,
                     url,
                     params=params,
@@ -35,7 +33,7 @@ class ExternalAPIClient:
                         continue
                 response.raise_for_status()
                 return response.json()
-            except requests.RequestException:
+            except httpx.HTTPError:
                 if attempt >= self.retries:
                     raise
                 time.sleep(attempt)

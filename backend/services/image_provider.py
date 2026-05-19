@@ -1,5 +1,5 @@
 import os
-import requests
+import httpx
 import urllib.parse
 import json
 
@@ -7,19 +7,35 @@ class ImageProvider:
     def __init__(self):
         self._image_cache = {}
         self._placeholder_hash = "2a96cbd8b46e442fc41c2b86b821562f"
+        self.client = httpx.Client(timeout=5)
 
     def get_image(self, lastfm_images, artist, title):
         """
         Get best available image.
         1. Check Last.fm provided images (XL > L).
-        2. If missing or placeholder, try iTunes.
-        3. If iTunes fails, try Deezer.
+        2. If missing or placeholder, try persistent SQLite database cache.
+        3. If SQLite cache misses, try iTunes.
+        4. If iTunes fails, try Deezer.
+        5. Persist any newly resolved URLs to the SQLite database.
         """
         image_url = self._extract_lastfm_image(lastfm_images)
 
         # Check for placeholder or missing
         if not image_url or self._placeholder_hash in image_url:
+            from database import get_cached_image, set_cached_image
+            
             if artist and title:
+                # Persistent L2 Cache Lookup
+                db_cache_key = f"track_{artist.lower().strip()}_{title.lower().strip()}"
+                cached_url = get_cached_image(db_cache_key)
+                if cached_url:
+                    return cached_url
+
+                # Transient L1/Memory Cache Lookup
+                mem_cache_key = f"itunes_{artist}_{title}"
+                if mem_cache_key in self._image_cache:
+                    return self._image_cache[mem_cache_key]
+
                 fallback_url = self._fetch_itunes_image(artist, title)
                 if fallback_url:
                     image_url = fallback_url
@@ -27,8 +43,24 @@ class ImageProvider:
                     deezer_url = self._fetch_deezer_image(artist, title)
                     if deezer_url:
                         image_url = deezer_url
+                
+                # If we resolved a valid non-placeholder image, save it in L1 and L2 caches
+                if image_url and self._placeholder_hash not in image_url:
+                    self._image_cache[mem_cache_key] = image_url
+                    set_cached_image(db_cache_key, image_url)
+                    
             elif artist:
-                # Artist-only fallback (for Concerts/Profiles)
+                # Persistent L2 Cache Lookup
+                db_cache_key = f"artist_{artist.lower().strip()}"
+                cached_url = get_cached_image(db_cache_key)
+                if cached_url:
+                    return cached_url
+
+                # Transient L1/Memory Cache Lookup
+                mem_cache_key = f"itunes_artist_{artist}"
+                if mem_cache_key in self._image_cache:
+                    return self._image_cache[mem_cache_key]
+
                 fallback_url = self._fetch_itunes_artist_image(artist)
                 if fallback_url:
                     image_url = fallback_url
@@ -36,6 +68,11 @@ class ImageProvider:
                     deezer_url = self._fetch_deezer_artist_image(artist)
                     if deezer_url:
                         image_url = deezer_url
+                
+                # If we resolved a valid non-placeholder image, save it in L1 and L2 caches
+                if image_url and self._placeholder_hash not in image_url:
+                    self._image_cache[mem_cache_key] = image_url
+                    set_cached_image(db_cache_key, image_url)
         
         return image_url
 
@@ -58,10 +95,6 @@ class ImageProvider:
 
     def _fetch_itunes_image(self, artist, title):
         """Fallback to iTunes Search API for album art."""
-        cache_key = f"itunes_{artist}_{title}"
-        if cache_key in self._image_cache:
-            return self._image_cache[cache_key]
-
         img_url = self._perform_itunes_search(artist, title)
         
         # If no result, try aggressive cleaning strategies
@@ -83,13 +116,9 @@ class ImageProvider:
                 strategies.append((primary_artist, clean_title)) # Both Clean
                 
             for s_artist, s_title in strategies:
-                # print(f"DEBUG: Retrying iTunes with: {s_artist} - {s_title}")
                 img_url = self._perform_itunes_search(s_artist, s_title)
                 if img_url:
                     break
-
-        if img_url:
-            self._image_cache[cache_key] = img_url
             
         return img_url
 
@@ -100,7 +129,7 @@ class ImageProvider:
             headers = {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
             }
-            response = requests.get(url, headers=headers, timeout=5)
+            response = self.client.get(url, headers=headers)
             if response.status_code == 200:
                 data = response.json()
                 if data["resultCount"] > 0:
@@ -140,7 +169,7 @@ class ImageProvider:
                 "limit": 1
             }
             url = "https://api.deezer.com/search"
-            response = requests.get(url, params=params, timeout=5)
+            response = self.client.get(url, params=params)
             
             if response.status_code == 200:
                 data = response.json()
@@ -154,10 +183,6 @@ class ImageProvider:
 
     def _fetch_itunes_artist_image(self, artist):
         """Fallback to iTunes Search API for artist image."""
-        cache_key = f"itunes_artist_{artist}"
-        if cache_key in self._image_cache:
-            return self._image_cache[cache_key]
-
         img_url = self._perform_itunes_artist_search(artist)
         
         if not img_url:
@@ -168,9 +193,6 @@ class ImageProvider:
             if primary_artist != artist:
                 img_url = self._perform_itunes_artist_search(primary_artist)
 
-        if img_url:
-            self._image_cache[cache_key] = img_url
-            
         return img_url
 
     def _perform_itunes_artist_search(self, artist):
@@ -178,7 +200,7 @@ class ImageProvider:
             term = urllib.parse.quote(artist)
             # Method 1: Search for top album (often better art than artist search)
             url = f"https://itunes.apple.com/search?term={term}&entity=album&limit=1"
-            response = requests.get(url, timeout=5)
+            response = self.client.get(url)
             if response.status_code == 200:
                 data = response.json()
                 if data["resultCount"] > 0:
@@ -209,7 +231,7 @@ class ImageProvider:
                 "limit": 1
             }
             url = "https://api.deezer.com/search/artist"
-            response = requests.get(url, params=params, timeout=5)
+            response = self.client.get(url, params=params)
             
             if response.status_code == 200:
                 data = response.json()

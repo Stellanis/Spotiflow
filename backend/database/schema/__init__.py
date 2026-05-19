@@ -7,6 +7,7 @@ from .playlists import create_playlists_schema
 from .releases import create_releases_schema
 from .scrobbles import create_scrobbles_schema
 from .settings import create_settings_schema
+from .image_cache import create_image_cache_schema
 
 
 SCHEMA_BUILDERS = [
@@ -19,4 +20,5 @@ SCHEMA_BUILDERS = [
     create_intelligence_schema,
     create_releases_schema,
     create_playback_schema,
+    create_image_cache_schema,
 ]
