@@ -1,6 +1,5 @@
 import os
 import requests
-import subprocess
 import urllib.parse
 import json
 
@@ -98,18 +97,12 @@ class ImageProvider:
         try:
             term = urllib.parse.quote(f"{artist} {title}")
             url = f"https://itunes.apple.com/search?term={term}&entity=song&limit=1"
-            
-            curl_cmd = 'curl.exe' if os.name == 'nt' else 'curl'
-            cmd = [
-                curl_cmd, '-s',
-                '-A', "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-                url
-            ]
-            
-            result = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=5)
-            
-            if result.returncode == 0:
-                data = json.loads(result.stdout)
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+            }
+            response = requests.get(url, headers=headers, timeout=5)
+            if response.status_code == 200:
+                data = response.json()
                 if data["resultCount"] > 0:
                     result_item = data["results"][0]
                     raw_url = result_item.get("artworkUrl100")
