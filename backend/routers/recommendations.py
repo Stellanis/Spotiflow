@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from services.recommendations import recommendations_service
 from database import get_setting, dismiss_track
 import os
+from schemas.recommendations import DiscoverFeedResponse, RecommendationActionRequest, RecommendationResponse
 
 router = APIRouter(tags=["recommendations"])
 
@@ -18,11 +19,17 @@ class FeedbackRequest(BaseModel):
     feedback_type: str
 
 
-@router.get("/recommendations")
+@router.get("/recommendations", response_model=RecommendationResponse)
 def get_recommendations(limit: int = 20):
     """For You – personalized recommendations with reason + genre tags."""
     candidates = recommendations_service.get_recommendations(limit)
     return {"items": candidates, "total": len(candidates)}
+
+
+@router.get("/discover/feed", response_model=DiscoverFeedResponse)
+def get_discover_feed(limit: int = 24, include: str = "for_you,radar,moods,history,releases,gaps", refresh: bool = False):
+    sections = [item.strip() for item in include.split(",") if item.strip()]
+    return recommendations_service.get_discover_feed(limit=limit, include=sections, refresh=refresh)
 
 
 @router.get("/recommendations/radar")
@@ -65,3 +72,14 @@ def add_recommendation_feedback(req: FeedbackRequest):
         dismiss_track(user, req.artist, req.title)
     recommendations_service.add_feedback(req.artist, req.title, req.feedback_type)
     return {"status": "recorded", "feedback_type": req.feedback_type}
+
+
+@router.post("/recommendations/actions")
+def record_recommendation_action(req: RecommendationActionRequest):
+    user = get_setting("LASTFM_USER") or os.getenv("LASTFM_USER")
+    if not user:
+        raise HTTPException(status_code=400, detail="No LASTFM_USER configured")
+    if req.action in {"dismissed", "already_know", "not_my_taste"}:
+        dismiss_track(user, req.artist, req.title)
+    recommendations_service.record_action(req.artist, req.title, req.action)
+    return {"status": "recorded", "action": req.action, "artist": req.artist, "title": req.title}

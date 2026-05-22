@@ -5,7 +5,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from database import get_active_playback_session, get_setting
+from database import finish_playback_session, get_active_playback_session, get_setting, list_playback_events
+from schemas.playback import PlaybackStateResponse
 from services.playable_source_service import playable_source_service
 from services.radio_service import radio_service
 from services.stream_resolver import build_track_key
@@ -225,9 +226,33 @@ def get_active_session():
     return _session_response(session)
 
 
+@router.get("/playback/state", response_model=PlaybackStateResponse)
+def get_playback_state():
+    user = _require_user()
+    session = get_active_playback_session(user)
+    if not session:
+        return {"session": None, "current_track": None, "stream_health": None, "queue_summary": {}, "recent_events": []}
+    response = _session_response(session)
+    return {
+        "session": session,
+        "current_track": response.get("track"),
+        "stream_health": response.get("stream_health"),
+        "queue_summary": response.get("queue_summary") or {},
+        "recent_events": list_playback_events(username=user, session_id=session.get("id"), limit=20),
+    }
+
+
 @router.get("/playback/session/{session_id}")
 def get_playback_session(session_id: int):
     session = radio_service.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return _session_response(session)
+
+
+@router.post("/playback/session/{session_id}/finish")
+def finish_session(session_id: int):
+    session = finish_playback_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     return _session_response(session)

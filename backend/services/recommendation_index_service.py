@@ -53,7 +53,7 @@ class RecommendationIndexService:
             if not existing or scored["score"] > existing["score"]:
                 candidates[key] = scored
 
-        result = list(candidates.values())
+        result = self._apply_diversity_caps(list(candidates.values()), limit)
         result.sort(key=lambda item: item["score"], reverse=True)
         return result[:limit]
 
@@ -203,12 +203,58 @@ class RecommendationIndexService:
         item["playable_state"] = playable_state
         item["is_streamable"] = is_streamable
         item["recommended_because"] = item.get("reason")
+        item["primary_reason"] = item.get("reason") or "Matched to your listening history"
+        item["secondary_reasons"] = self._secondary_reasons(item, artist_key, downloaded, failure_penalty)
         item["available_actions"] = ["download", "add_to_playlist", "dismiss", "save"]
         if is_streamable:
             item["available_actions"].insert(1, "play")
         item["generated_at"] = datetime.now().astimezone().isoformat()
         item["score"] = round(score, 2)
+        item["confidence_label"] = self._confidence_label(score)
         return item
+
+    def _apply_diversity_caps(self, items, limit):
+        items.sort(key=lambda item: item.get("score", 0), reverse=True)
+        max_per_source = max(1, int(limit * 0.35))
+        source_counts = defaultdict(int)
+        artist_counts = defaultdict(int)
+        selected = []
+        overflow = []
+        for item in items:
+            source = item.get("source_type") or "unknown"
+            artist = (item.get("artist") or "").lower()
+            if source_counts[source] >= max_per_source or artist_counts[artist] >= 2:
+                overflow.append(item)
+                continue
+            selected.append(item)
+            source_counts[source] += 1
+            artist_counts[artist] += 1
+            if len(selected) >= limit:
+                return selected
+        for item in overflow:
+            if len(selected) >= limit:
+                break
+            selected.append(item)
+        return selected
+
+    def _secondary_reasons(self, item, artist_key, downloaded, failure_penalty):
+        reasons = []
+        if artist_key in downloaded["artists"]:
+            reasons.append("You already have related tracks locally")
+        if item.get("tags"):
+            reasons.append("Tagged with " + ", ".join(item["tags"][:3]))
+        if item.get("is_streamable"):
+            reasons.append("Playable now")
+        if failure_penalty:
+            reasons.append("Previous stream failures reduce confidence")
+        return reasons
+
+    def _confidence_label(self, score):
+        if score >= 70:
+            return "high"
+        if score >= 50:
+            return "medium"
+        return "exploratory"
 
     def _get_downloaded_map(self):
         rows = get_downloads(page=1, limit=100000, status="completed")

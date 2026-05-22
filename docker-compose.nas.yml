@@ -10,20 +10,22 @@ services:
     environment:
       - PUID=1000
       - PGID=10
-      - TZ=Europe/Vienna
+      - TZ=${TZ:-UTC}
       - LASTFM_API_KEY=${LASTFM_API_KEY}
       - LASTFM_API_SECRET=${LASTFM_API_SECRET}
       - LASTFM_USER=${LASTFM_USER}
+      - SPOTIFLOW_AUTH_TOKEN=${SPOTIFLOW_AUTH_TOKEN}
+      - SPOTIFLOW_CORS_ORIGINS=${SPOTIFLOW_CORS_ORIGINS:-http://localhost:3001}
     ports:
       - "8000:8000"
     volumes:
       - type: bind
-        source: /volume1/docker/data/Music
+        source: ${HOST_MUSIC_PATH}
         target: /app/downloads
         bind:
           create_host_path: true
       - type: bind
-        source: /volume1/docker/appdata/spotify-scrobbler/data
+        source: ${HOST_DATA_PATH}
         target: /app/data
         bind:
           create_host_path: true

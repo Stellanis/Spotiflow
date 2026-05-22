@@ -13,6 +13,8 @@ def create_jobs_schema(cursor):
             payload TEXT,
             error_message TEXT,
             retry_count INTEGER DEFAULT 0,
+            parent_job_id INTEGER,
+            priority INTEGER DEFAULT 0,
             source_url TEXT,
             match_confidence REAL,
             alternate_candidate_count INTEGER DEFAULT 0,
@@ -25,6 +27,7 @@ def create_jobs_schema(cursor):
     )
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_type ON jobs(status, job_type, created_at DESC)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_query ON jobs(query)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_parent ON jobs(parent_job_id)")
 
     cursor.execute(
         """

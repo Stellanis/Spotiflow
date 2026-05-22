@@ -13,7 +13,7 @@ from database import (
 )
 from services.recommendations import recommendations_service
 from services.concerts import ConcertService
-from services.stream_resolver import stream_resolver
+from services.dashboard_today_service import dashboard_today_service
 
 router = APIRouter(tags=["dashboard"])
 
@@ -103,3 +103,13 @@ def get_health_checklist():
         "ready": all(item["status"] == "complete" for item in items[:3]),
         "items": items,
     }
+
+
+@router.get("/dashboard/today")
+def get_dashboard_today():
+    user = _get_configured_user()
+    return dashboard_today_service.build(
+        user=user,
+        health_items=_health_items(),
+        active_downloads=downloader_service.get_active_downloads(),
+    )

@@ -3,17 +3,26 @@ from datetime import datetime, timezone
 
 from ..core import get_connection
 
+
+def normalize_track_part(value):
+    return " ".join((value or "").strip().lower().split())
+
+
 def add_download(query, artist, title, album, image_url=None, status="completed", source_url=None, match_confidence=None, alternate_candidate_count=0, last_error=None):
     now = datetime.now(timezone.utc).isoformat()
+    normalized_artist = normalize_track_part(artist)
+    normalized_title = normalize_track_part(title)
+    normalized_album = normalize_track_part(album)
     with get_connection() as conn:
         c = conn.cursor()
         try:
             c.execute('''
                 INSERT INTO downloads (
                     query, artist, title, album, image_url, status, created_at,
-                    source_url, match_confidence, alternate_candidate_count, last_error
+                    source_url, match_confidence, alternate_candidate_count, last_error,
+                    normalized_artist, normalized_title, normalized_album
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(query) DO UPDATE SET
                     artist=excluded.artist,
                     title=excluded.title,
@@ -23,13 +32,31 @@ def add_download(query, artist, title, album, image_url=None, status="completed"
                     created_at=excluded.created_at,
                     source_url=COALESCE(excluded.source_url, downloads.source_url),
                     match_confidence=COALESCE(excluded.match_confidence, downloads.match_confidence),
+                    normalized_artist=excluded.normalized_artist,
+                    normalized_title=excluded.normalized_title,
+                    normalized_album=excluded.normalized_album,
                     alternate_candidate_count=CASE
                         WHEN excluded.alternate_candidate_count > downloads.alternate_candidate_count
                         THEN excluded.alternate_candidate_count
                         ELSE downloads.alternate_candidate_count
                     END,
                     last_error=COALESCE(excluded.last_error, downloads.last_error)
-            ''', (query, artist, title, album, image_url, status, now, source_url, match_confidence, alternate_candidate_count, last_error))
+            ''', (
+                query,
+                artist,
+                title,
+                album,
+                image_url,
+                status,
+                now,
+                source_url,
+                match_confidence,
+                alternate_candidate_count,
+                last_error,
+                normalized_artist,
+                normalized_title,
+                normalized_album,
+            ))
             conn.commit()
             return True
         except sqlite3.IntegrityError:
@@ -72,30 +99,35 @@ def get_download_info(query):
         result = c.fetchone()
         return dict(result) if result else None
 
-def find_download_by_track(artist, title, album=None):
+def find_download_by_track(artist, title, album=None, statuses=None):
+    normalized_artist = normalize_track_part(artist)
+    normalized_title = normalize_track_part(title)
+    normalized_album = normalize_track_part(album)
+    statuses = statuses or ["completed"]
+    status_placeholders = ",".join(["?"] * len(statuses))
     with get_connection() as conn:
         c = conn.cursor()
         if album:
             c.execute(
-                '''
+                f'''
                 SELECT * FROM downloads
-                WHERE lower(artist) = lower(?) AND lower(title) = lower(?) AND status = "completed"
+                WHERE normalized_artist = ? AND normalized_title = ? AND status IN ({status_placeholders})
                 ORDER BY
-                    CASE WHEN lower(ifnull(album, '')) = lower(?) THEN 0 ELSE 1 END,
+                    CASE WHEN normalized_album = ? THEN 0 ELSE 1 END,
                     created_at DESC
                 LIMIT 1
                 ''',
-                (artist, title, album),
+                (normalized_artist, normalized_title, *statuses, normalized_album),
             )
         else:
             c.execute(
-                '''
+                f'''
                 SELECT * FROM downloads
-                WHERE lower(artist) = lower(?) AND lower(title) = lower(?) AND status = "completed"
+                WHERE normalized_artist = ? AND normalized_title = ? AND status IN ({status_placeholders})
                 ORDER BY created_at DESC
                 LIMIT 1
                 ''',
-                (artist, title),
+                (normalized_artist, normalized_title, *statuses),
             )
         result = c.fetchone()
         return dict(result) if result else None

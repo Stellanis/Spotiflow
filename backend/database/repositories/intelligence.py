@@ -160,9 +160,9 @@ def replace_sessions(username, sessions):
             INSERT INTO listening_sessions (
                 username, started_at, finished_at, scrobble_count, duration_minutes,
                 dominant_artist, dominant_genre, discovery_ratio, repeat_ratio,
-                album_focused, shuffle_heavy, summary, created_at
+                album_focused, shuffle_heavy, label, summary, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
@@ -177,6 +177,7 @@ def replace_sessions(username, sessions):
                     session.get("repeat_ratio", 0),
                     1 if session.get("album_focused") else 0,
                     1 if session.get("shuffle_heavy") else 0,
+                    session.get("label"),
                     session.get("summary"),
                     _now(),
                 )
@@ -225,6 +226,22 @@ def get_feedback_map(username):
     return feedback
 
 
+def get_feedback_summary(username):
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT feedback_type, COUNT(*) AS count
+            FROM recommendation_feedback
+            WHERE username = ?
+            GROUP BY feedback_type
+            """,
+            (username,),
+        )
+        rows = c.fetchall()
+    return {row["feedback_type"]: row["count"] for row in rows}
+
+
 def ignore_item(username, item_type, artist=None, title=None, album=None, reason=None):
     with get_connection() as conn:
         c = conn.cursor()
@@ -247,6 +264,40 @@ def get_ignored_items(username, item_type=None):
             c.execute("SELECT * FROM ignored_items WHERE username = ?", (username,))
         rows = c.fetchall()
     return [dict(row) for row in rows]
+
+
+def upsert_insight_snapshot(username, range_key, payload):
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.execute(
+            """
+            INSERT INTO insight_snapshots (username, range_key, payload, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(username, range_key) DO UPDATE SET
+                payload = excluded.payload,
+                created_at = excluded.created_at
+            """,
+            (username, range_key, json.dumps(payload), _now()),
+        )
+        conn.commit()
+
+
+def get_insight_snapshot(username, range_key):
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.execute(
+            "SELECT * FROM insight_snapshots WHERE username = ? AND range_key = ?",
+            (username, range_key),
+        )
+        row = c.fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try:
+        item["payload"] = json.loads(item["payload"])
+    except Exception:
+        pass
+    return item
 
 
 def upsert_release_watch_artist(artist, source, weight=1):
@@ -272,6 +323,14 @@ def list_release_watch_artists(limit=100):
         c.execute("SELECT * FROM release_watch_artists ORDER BY weight DESC, artist ASC LIMIT ?", (limit,))
         rows = c.fetchall()
     return [dict(row) for row in rows]
+
+
+def remove_release_watch_artist(artist):
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.execute("DELETE FROM release_watch_artists WHERE lower(artist) = lower(?)", (artist,))
+        conn.commit()
+        return c.rowcount > 0
 
 
 def upsert_artist_release(artist, title, release_date, release_type, source, url=None, image_url=None):
@@ -314,6 +373,14 @@ def list_releases(limit=100, include_ignored=False):
         c.execute(sql, params)
         rows = c.fetchall()
     return [dict(row) for row in rows]
+
+
+def get_release(release_id):
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.execute("SELECT * FROM artist_releases WHERE id = ?", (release_id,))
+        row = c.fetchone()
+    return dict(row) if row else None
 
 
 def mark_release_state(release_id, field, value):

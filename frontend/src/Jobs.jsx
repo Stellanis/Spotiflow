@@ -2,21 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { RefreshCw, Clock, Download, CheckCircle, Hourglass, RotateCcw } from 'lucide-react';
 import { cn } from './utils';
 import { StatusBadge } from './components/ui/StatusBadge';
+import { api } from './lib/apiClient';
 
 function Jobs() {
     const [jobs, setJobs] = useState({ active_downloads: [], next_scrobble_check: null, jobs: [], summary: {} });
     const [loading, setLoading] = useState(true);
     const [syncing, setSyncing] = useState(false);
     const [retrying, setRetrying] = useState(false);
+    const [statusFilter, setStatusFilter] = useState('all');
 
     const fetchJobs = async () => {
         try {
-            const jobsRes = await fetch('/api/jobs');
-
-            if (jobsRes.ok) {
-                const data = await jobsRes.json();
-                setJobs(data);
-            }
+            const data = await api.get('/jobs');
+            setJobs(data);
         } catch (error) {
             console.error('Error fetching jobs:', error);
         } finally {
@@ -33,7 +31,7 @@ function Jobs() {
     const retryAllFailed = async () => {
         setRetrying(true);
         try {
-            await fetch('/api/download/retry-failed', { method: 'POST' });
+            await api.post('/download/retry-failed');
             fetchJobs();
         } catch (error) {
             console.error('Error retrying failed jobs:', error);
@@ -45,7 +43,7 @@ function Jobs() {
     const triggerSync = async () => {
         setSyncing(true);
         try {
-            await fetch('/api/scrobbles/sync', { method: 'POST' });
+            await api.post('/scrobbles/sync');
             // Ideally show a toast or notification
         } catch (error) {
             console.error('Error triggering sync:', error);
@@ -58,6 +56,13 @@ function Jobs() {
         if (!dateString) return 'Not scheduled';
         return new Date(dateString).toLocaleString();
     };
+
+    const retryJob = async (jobId) => {
+        await api.post(`/jobs/${jobId}/retry`);
+        fetchJobs();
+    };
+
+    const visibleJobs = (jobs.jobs || []).filter((job) => statusFilter === 'all' || job.status === statusFilter);
 
     return (
         <div className="text-white">
@@ -125,24 +130,52 @@ function Jobs() {
             {/* Active Downloads List */}
             <div className="glass-panel overflow-hidden">
                 <div className="p-4 border-b border-white/10 bg-white/5">
-                    <h2 className="text-lg font-semibold">Recent Jobs</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="text-lg font-semibold">Recent Jobs</h2>
+                        <div className="flex flex-wrap gap-2">
+                            {['all', 'running', 'queued', 'failed', 'succeeded'].map((status) => (
+                                <button
+                                    key={status}
+                                    type="button"
+                                    onClick={() => setStatusFilter(status)}
+                                    className={cn(
+                                        'rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
+                                        statusFilter === status ? 'bg-spotify-green text-black' : 'bg-white/[0.04] text-spotify-grey hover:text-white'
+                                    )}
+                                >
+                                    {status}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
 
-                {jobs.jobs.length === 0 ? (
+                {visibleJobs.length === 0 ? (
                     <div className="p-8 text-center text-spotify-grey">
                         <CheckCircle className="w-12 h-12 mx-auto mb-3 opacity-20" />
                         <p>No jobs recorded yet</p>
                     </div>
                 ) : (
                     <div className="divide-y divide-white/10">
-                        {jobs.jobs.map((job, index) => (
+                        {visibleJobs.map((job, index) => (
                             <div key={index} className="p-4 flex items-center justify-between hover:bg-white/5 transition-colors starting:opacity-0 starting:-translate-y-4 duration-500 ease-out">
                                 <div className="flex-1 min-w-0 mr-4">
                                     <p className="font-medium truncate text-white">{job.title || job.query || job.job_type}</p>
                                     <p className="text-sm text-spotify-grey truncate">{job.artist || job.area}</p>
+                                    {job.error_message ? <p className="mt-1 text-xs text-red-300 truncate">{job.error_message}</p> : null}
+                                    {job.source_url ? <p className="mt-1 text-xs text-white/35 truncate">{job.source_url}</p> : null}
                                 </div>
                                 <div className="flex items-center gap-3">
                                     <StatusBadge status={job.status}>{job.status}</StatusBadge>
+                                    {job.status === 'failed' ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => retryJob(job.id)}
+                                            className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-white hover:bg-white/[0.06]"
+                                        >
+                                            Retry
+                                        </button>
+                                    ) : null}
                                 </div>
                             </div>
                         ))}

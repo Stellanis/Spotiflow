@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
+import { createSpotiflowWebSocket } from '../../lib/wsClient';
 
 export function usePlayerWebSocket({
     sessionIdRef,
@@ -12,9 +13,7 @@ export function usePlayerWebSocket({
 
     useEffect(() => {
         const connect = () => {
-            const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const wsUrl = `${wsProtocol}//${window.location.hostname}:8000/ws`;
-            const ws = new WebSocket(wsUrl);
+            const ws = createSpotiflowWebSocket();
             wsRef.current = ws;
 
             ws.onmessage = async (event) => {

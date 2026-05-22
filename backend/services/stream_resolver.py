@@ -192,6 +192,8 @@ class StreamResolver:
                 "title": best.get("title"),
                 "extractor": best.get("extractor"),
                 "duration": best.get("duration"),
+                "candidate_count": len(candidates or []),
+                "rejected_candidates": self._candidate_summaries([item for item in (candidates or []) if item is not best]),
             },
             expires_at=expires_at.isoformat(),
             last_verified_at=datetime.now(timezone.utc).isoformat(),
@@ -255,6 +257,20 @@ class StreamResolver:
                 best = candidate
                 best_score = score
         return best if best_score >= 3 else None
+
+    def _candidate_summaries(self, candidates):
+        summaries = []
+        for candidate in (candidates or [])[:5]:
+            summaries.append(
+                {
+                    "id": candidate.get("id"),
+                    "title": candidate.get("title"),
+                    "extractor": candidate.get("extractor") or candidate.get("extractor_key"),
+                    "webpage_url": candidate.get("webpage_url") or candidate.get("original_url"),
+                    "duration": candidate.get("duration"),
+                }
+            )
+        return summaries
 
     def _parse_iso(self, value):
         if not value:

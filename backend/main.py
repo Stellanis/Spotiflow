@@ -1,4 +1,5 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
@@ -86,13 +87,29 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Spotify Downloader API", lifespan=lifespan)
 
 # CORS setup
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("SPOTIFLOW_CORS_ORIGINS", "http://localhost:3001,http://localhost:5173").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins or ["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def optional_token_auth(request: Request, call_next):
+    token = os.getenv("SPOTIFLOW_AUTH_TOKEN")
+    if not token or request.method in {"GET", "HEAD", "OPTIONS"} or request.url.path == "/health":
+        return await call_next(request)
+    auth_header = request.headers.get("authorization", "")
+    if auth_header != f"Bearer {token}":
+        return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
 
 # Include routers
 app.include_router(scrobbles.router)

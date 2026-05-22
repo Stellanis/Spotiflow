@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 from database import get_setting
 from services.enrichment_service import enrichment_service
 from services.insight_service import insight_service
+from schemas.insights import InsightDigestResponse
 
 
 router = APIRouter(tags=["insights"])
@@ -19,6 +20,12 @@ def _user():
 def get_insight_overview():
     user = _user()
     return insight_service.get_overview(user)
+
+
+@router.get("/insights/digest", response_model=InsightDigestResponse)
+def get_insight_digest(range: str = "30d"):
+    user = _user()
+    return insight_service.get_digest(user, range_key=range)
 
 
 @router.get("/insights/sessions")

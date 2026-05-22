@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import { AlertTriangle, Disc3, Download, FolderOpen, Loader2, RefreshCw, Settings2, Sparkles, Ticket, TriangleAlert } from 'lucide-react';
 
@@ -13,6 +13,7 @@ import { SectionHeader } from '../components/ui/SectionHeader';
 import { StatHero } from '../components/ui/StatHero';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { ActionBar } from '../components/ui/ActionBar';
+import { api } from '../lib/apiClient';
 
 function QuickAction({ to, label, description, icon: Icon, onClick }) {
     const content = (
@@ -39,6 +40,7 @@ function QuickAction({ to, label, description, icon: Icon, onClick }) {
 }
 
 export default function Home() {
+    const navigate = useNavigate();
     const { username, handleSync, isSyncing, openSettings, autoDownload } = useOutletContext();
     const { playTrack, addToQueueNext, addToQueueEnd } = usePlayer();
     const { scrobbles, loadingScrobbles, fetchScrobbles } = useLibrary(username);
@@ -46,6 +48,7 @@ export default function Home() {
     const [checklist, setChecklist] = useState(null);
     const [insights, setInsights] = useState(null);
     const [gaps, setGaps] = useState(null);
+    const [today, setToday] = useState(null);
     const [selectedTrack, setSelectedTrack] = useState(null);
 
     useEffect(() => {
@@ -63,10 +66,12 @@ export default function Home() {
                     axios.get('/api/insights/overview').catch(() => ({ data: null })),
                     axios.get('/api/gaps').catch(() => ({ data: null })),
                 ]);
+                const todayData = await api.get('/dashboard/today').catch(() => null);
                 setSummary(summaryRes.data);
                 setChecklist(checklistRes.data);
                 setInsights(insightsRes.data);
                 setGaps(gapsRes.data);
+                setToday(todayData);
             } catch (error) {
                 console.error('Failed to load dashboard summary', error);
             }
@@ -79,6 +84,20 @@ export default function Home() {
         () => (checklist?.items || []).filter((item) => item.status !== 'complete'),
         [checklist]
     );
+
+    const executeTodayAction = async (item) => {
+        const action = item?.action;
+        if (!action) return;
+        if (action.kind === 'route') {
+            navigate(action.target);
+            return;
+        }
+        const target = action.target.replace(/^\/api/, '');
+        const method = (action.method || 'POST').toLowerCase();
+        await api[method](target, action.payload || {});
+        const refreshed = await api.get('/dashboard/today').catch(() => null);
+        if (refreshed) setToday(refreshed);
+    };
 
     return (
         <div className="space-y-8">
@@ -169,6 +188,29 @@ export default function Home() {
                 <QuickAction to="/concerts" label="See concerts" icon={Ticket} />
                 <QuickAction onClick={openSettings} label="Fix setup" icon={Settings2} />
             </ActionBar>
+
+            <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
+                <SectionHeader title="Today" description="Ranked actions from your setup, queue, recommendations, releases, concerts, and listening history." />
+                <div className="mt-5 grid gap-3 lg:grid-cols-5">
+                    {(today?.next_actions || []).map((item) => (
+                        <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => executeTodayAction(item)}
+                            className="rounded-3xl border border-white/10 bg-black/20 p-4 text-left transition-colors hover:bg-white/[0.06]"
+                        >
+                            <div className="text-sm font-semibold text-white">{item.title}</div>
+                            <div className="mt-2 line-clamp-3 text-xs text-spotify-grey">{item.description}</div>
+                            <div className="mt-3 text-[10px] uppercase tracking-[0.18em] text-spotify-green">{item.type}</div>
+                        </button>
+                    ))}
+                    {(today?.next_actions || []).length === 0 ? (
+                        <div className="rounded-3xl border border-white/10 bg-black/20 p-4 text-sm text-spotify-grey">
+                            Sync listening history to generate personalized next actions.
+                        </div>
+                    ) : null}
+                </div>
+            </div>
 
             <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
                 <div className="space-y-6">
