@@ -25,6 +25,14 @@ def create_jobs_schema(cursor):
         )
         """
     )
+
+    cursor.execute("PRAGMA table_info(jobs)")
+    job_columns = {info[1] for info in cursor.fetchall()}
+    if "parent_job_id" not in job_columns:
+        cursor.execute("ALTER TABLE jobs ADD COLUMN parent_job_id INTEGER")
+    if "priority" not in job_columns:
+        cursor.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER DEFAULT 0")
+
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_type ON jobs(status, job_type, created_at DESC)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_query ON jobs(query)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_parent ON jobs(parent_job_id)")
