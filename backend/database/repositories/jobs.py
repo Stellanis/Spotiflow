@@ -8,7 +8,7 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def create_job(job_type, area, status="queued", query=None, artist=None, title=None, album=None, payload=None):
+def create_job(job_type, area, status="queued", query=None, artist=None, title=None, album=None, payload=None, parent_job_id=None, priority=0):
     now = _now()
     with get_connection() as conn:
         c = conn.cursor()
@@ -16,9 +16,9 @@ def create_job(job_type, area, status="queued", query=None, artist=None, title=N
             """
             INSERT INTO jobs (
                 job_type, area, status, query, artist, title, album, payload,
-                created_at, updated_at
+                parent_job_id, priority, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_type,
@@ -29,6 +29,8 @@ def create_job(job_type, area, status="queued", query=None, artist=None, title=N
                 title,
                 album,
                 json.dumps(payload) if payload is not None else None,
+                parent_job_id,
+                priority,
                 now,
                 now,
             ),
@@ -71,6 +73,8 @@ def update_job(job_id, **fields):
         "started_at",
         "finished_at",
         "payload",
+        "parent_job_id",
+        "priority",
     }
     assignments = []
     params = []

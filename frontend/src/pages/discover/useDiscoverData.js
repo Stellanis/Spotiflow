@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
+import { api } from '../../lib/apiClient';
 
 export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, sendPlaybackEvent }) {
     const [activeTab, setActiveTab] = useState('foryou');
@@ -30,14 +31,22 @@ export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, s
         setRecLoading(true);
         setRecError(false);
         try {
-            const response = await axios.get('/api/recommendations', { params: { limit: 24 } });
-            const items = response.data.items || [];
+            const response = await api.get('/discover/feed', { params: { limit: 24 } });
+            const byId = new Map((response.sections || []).map((section) => [section.id, section.items || []]));
+            const items = byId.get('for_you') || [];
             setRecommendations(items);
+            setRadar(byId.get('artist_radar') || []);
+            setStations(byId.get('moods') || []);
+            setHistory(byId.get('history') || []);
+            if ((byId.get('moods') || []).length > 0) setSelectedMood(byId.get('moods')[0].mood);
+            radarFetchedRef.current = true;
+            moodsFetchedRef.current = true;
+            historyFetchedRef.current = true;
 
             if (items.length > 0) {
                 try {
-                    const prefetch = await axios.post(
-                        '/api/recommendations/prefetch-playable',
+                    const prefetch = await api.post(
+                        '/recommendations/prefetch-playable',
                         items.slice(0, 10).map((item) => ({
                             artist: item.artist,
                             title: item.title,
@@ -45,7 +54,7 @@ export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, s
                             preview_url: item.preview_url || null,
                         }))
                     );
-                    const warmedByKey = new Map((prefetch.data.items || []).map((item) => [item.track_key, item]));
+                    const warmedByKey = new Map((prefetch.items || []).map((item) => [item.track_key, item]));
                     setRecommendations((current) => current.map((item) => ({ ...item, ...(warmedByKey.get(item.track_key) || {}) })));
                 } catch {
                     // Prefetch is best-effort only.
@@ -64,8 +73,8 @@ export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, s
         radarFetchedRef.current = true;
         setRadarLoading(true);
         try {
-            const response = await axios.get('/api/recommendations/radar');
-            setRadar(response.data.items || []);
+            const response = await api.get('/discover/feed', { params: { include: 'radar' } });
+            setRadar(response.sections?.[0]?.items || []);
         } catch {
             radarFetchedRef.current = false;
             toast.error('Failed to load Artist Radar.');
@@ -79,8 +88,8 @@ export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, s
         moodsFetchedRef.current = true;
         setMoodsLoading(true);
         try {
-            const response = await axios.get('/api/recommendations/moods');
-            const items = response.data.stations || [];
+            const response = await api.get('/discover/feed', { params: { include: 'moods' } });
+            const items = response.sections?.[0]?.items || [];
             setStations(items);
             if (items.length > 0) setSelectedMood(items[0].mood);
         } catch {
@@ -96,8 +105,8 @@ export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, s
         historyFetchedRef.current = true;
         setHistoryLoading(true);
         try {
-            const response = await axios.get('/api/recommendations/history');
-            setHistory(response.data.years || []);
+            const response = await api.get('/discover/feed', { params: { include: 'history' } });
+            setHistory(response.sections?.[0]?.items || []);
         } catch {
             historyFetchedRef.current = false;
             toast.error('Failed to load history.');
@@ -162,10 +171,13 @@ export function useDiscoverData({ username, currentTrack, resolveAndPlayTrack, s
             setDismissed((prev) => new Set([...prev, key]));
         }
         try {
-            await axios.post('/api/recommendations/feedback', {
+            await api.post('/recommendations/actions', {
                 artist: track.artist,
                 title: track.title,
-                feedback_type: feedbackType,
+                album: track.album || null,
+                action: feedbackType,
+                source_type: track.source_type || null,
+                context: { track_key: track.track_key },
             });
             if (feedbackType === 'liked') toast.success(`Saved ${track.title} as a strong recommendation.`);
             if (feedbackType === 'saved_for_later') toast.success(`Saved ${track.title} for later.`);

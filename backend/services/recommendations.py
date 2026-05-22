@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import logging
 import os
 
-from database import add_feedback, get_setting
+from database import add_feedback, get_feedback_summary, get_setting
 from .lastfm import LastFMService
 from .cache_manager import CacheManager
 from .recommendation_index_service import recommendation_index_service
@@ -32,6 +32,59 @@ class RecommendationsService:
             return False
         add_feedback(user, artist, title, feedback_type)
         return True
+
+    def record_action(self, artist: str, title: str, action: str):
+        return self.add_feedback(artist, title, action)
+
+    def get_feedback_summary(self):
+        user = self._get_user()
+        if not user:
+            return {}
+        return get_feedback_summary(user)
+
+    def get_discover_feed(self, limit=24, include=None, refresh=False):
+        include = include or ["for_you", "radar", "moods", "history", "releases", "gaps"]
+        if refresh:
+            self.cache.clear()
+        builders = {
+            "for_you": ("For You", lambda: self.get_recommendations(limit=limit)),
+            "radar": ("Artist Radar", lambda: self.get_artist_radar(limit=12)),
+            "artist_radar": ("Artist Radar", lambda: self.get_artist_radar(limit=12)),
+            "moods": ("Mood Stations", lambda: self.get_mood_stations()),
+            "history": ("This Week in History", lambda: self.get_history_this_week()),
+            "releases": ("Release Radar", self._release_items),
+            "gaps": ("Library Gaps", self._gap_items),
+        }
+        sections = []
+        for section_id in include:
+            builder = builders.get(section_id)
+            if not builder:
+                continue
+            title, func = builder
+            stale = False
+            try:
+                items = func()
+            except Exception as exc:
+                logger.warning("discover section failed section=%s error=%s", section_id, exc)
+                items = []
+                stale = True
+            normalized_id = "artist_radar" if section_id == "radar" else section_id
+            sections.append({"id": normalized_id, "title": title, "items": items, "stale": stale})
+        return {"sections": sections, "feedback_summary": self.get_feedback_summary()}
+
+    def _release_items(self):
+        from services.release_service import release_service
+
+        return release_service.get_releases(limit=12)
+
+    def _gap_items(self):
+        from services.insight_service import insight_service
+
+        user = self._get_user()
+        if not user:
+            return []
+        gaps = insight_service.get_gaps(user)
+        return gaps.get("missing_top_tracks", []) + gaps.get("weak_artist_coverage", [])
 
     def _get_forgotten_gems(self, user: str, limit: int = 6):
         from .analytics import AnalyticsService

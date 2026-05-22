@@ -1,10 +1,12 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from core import downloader_service, scheduler, logger
 from database import get_downloads, get_total_downloads_count, get_all_pending_downloads, get_all_failed_downloads, get_job, get_job_events, get_job_summary, list_jobs
 
 
 from utils import sanitize_filename
+from schemas.downloads import DownloadsResponse
+from schemas.jobs import JobsResponse
 
 router = APIRouter(tags=["downloads"])
 
@@ -15,7 +17,7 @@ class DownloadRequest(BaseModel):
     album: str = None
     image: str = None
 
-@router.get("/downloads")
+@router.get("/downloads", response_model=DownloadsResponse)
 def list_downloads(page: int = 1, limit: int = 50, status: str = None, search: str = None, artist: str = None, album: str = None):
     items = get_downloads(page, limit, status, search, artist, album)
     
@@ -111,7 +113,7 @@ def retry_failed_downloads():
         count += 1
     return {"status": "queued", "count": count}
 
-@router.get("/jobs")
+@router.get("/jobs", response_model=JobsResponse)
 def get_jobs():
     active_downloads = downloader_service.get_active_downloads()
     next_run = None
@@ -137,3 +139,24 @@ def get_job_detail(job_id: int):
         "job": job,
         "events": get_job_events(job_id),
     }
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job(job_id: int):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("job_type") != "download":
+        raise HTTPException(status_code=400, detail="Only download jobs can be retried")
+    if job.get("status") != "failed":
+        raise HTTPException(status_code=400, detail="Only failed jobs can be retried")
+    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    result = downloader_service.queue_download(
+        job.get("query"),
+        job.get("artist"),
+        job.get("title"),
+        job.get("album"),
+        payload.get("image_url"),
+        parent_job_id=job_id,
+    )
+    return result

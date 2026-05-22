@@ -5,12 +5,14 @@ from database import (
     get_all_scrobbles,
     get_downloads,
     get_ignored_items,
+    get_insight_snapshot,
     get_scrobbles_in_range,
     get_sessions,
     get_setting,
     get_top_artists_from_db,
     get_top_tracks_from_db,
     replace_sessions,
+    upsert_insight_snapshot,
 )
 
 
@@ -60,6 +62,93 @@ class InsightService:
             "digest": self._build_digest(user, sessions),
             "releases": releases,
         }
+
+    def get_digest(self, user, range_key="30d"):
+        cached = get_insight_snapshot(user, range_key)
+        # Rebuild each request for now so high-value actions stay current; persistence keeps an audit copy.
+        sessions = self.get_persisted_sessions(user, limit=30, rebuild_if_empty=True)
+        gaps = self.get_gaps(user)
+        top_artists = get_top_artists_from_db(user, limit=8)
+        top_tracks = get_top_tracks_from_db(user, limit=8)
+        album_journeys = self.get_album_journeys(user)
+        time_capsule = self.get_time_capsule(user)
+
+        cards = []
+        if sessions:
+            session = sessions[0]
+            cards.append(
+                {
+                    "id": f"session-{session['started_at']}",
+                    "type": "session",
+                    "title": self._session_label(session).title(),
+                    "metric": f"{session['scrobble_count']} scrobbles, {session['duration_minutes']} min",
+                    "action": {"kind": "route", "target": "/insights?tab=sessions"},
+                }
+            )
+        if album_journeys["most_revisited"]:
+            album = album_journeys["most_revisited"][0]
+            cards.append(
+                {
+                    "id": f"album-{album['artist']}-{album['album']}",
+                    "type": "album",
+                    "title": f"{album['artist']} - {album['album']}",
+                    "metric": f"{album['playcount']} plays",
+                    "action": {"kind": "route", "target": "/insights?tab=albums"},
+                }
+            )
+        for track in gaps.get("missing_top_tracks", [])[:2]:
+            severity = track.get("severity", track.get("playcount", 0))
+            cards.append(
+                {
+                    "id": f"gap-{track['artist']}-{track['title']}",
+                    "type": "gap",
+                    "title": f"Missing: {track['title']}",
+                    "metric": f"{severity} gap score",
+                    "action": {
+                        "kind": "api",
+                        "target": "/api/gaps/queue-track",
+                        "method": "POST",
+                        "payload": {"artist": track["artist"], "title": track["title"], "album": track.get("album")},
+                    },
+                }
+            )
+        if top_artists:
+            artist = top_artists[0]
+            cards.append(
+                {
+                    "id": f"artist-{artist['name']}",
+                    "type": "artist",
+                    "title": artist["name"],
+                    "metric": f"{artist['playcount']} plays",
+                    "action": {"kind": "route", "target": "/explore/stats"},
+                }
+            )
+        if time_capsule.get("vanished_artists"):
+            artist = time_capsule["vanished_artists"][0]
+            cards.append(
+                {
+                    "id": f"memory-{artist['artist']}",
+                    "type": "memory",
+                    "title": f"Revisit {artist['artist']}",
+                    "metric": f"{artist['historical_plays']} historical plays",
+                    "action": {"kind": "route", "target": "/insights?tab=digest"},
+                }
+            )
+
+        headline = self._digest_headline(sessions, top_artists, gaps)
+        payload = {
+            "range": range_key,
+            "headline": headline,
+            "cards": cards[:8],
+            "trends": {
+                "top_artists": top_artists,
+                "top_tracks": top_tracks,
+                "genre_shift": [],
+                "previous_snapshot_at": cached.get("created_at") if cached else None,
+            },
+        }
+        upsert_insight_snapshot(user, range_key, payload)
+        return payload
 
     def get_album_journeys(self, user):
         scrobbles = get_all_scrobbles(user)
@@ -150,6 +239,7 @@ class InsightService:
         for track in top_tracks:
             key = (track["artist"].lower(), track["title"].lower())
             if key not in downloaded and key not in ignored:
+                track["severity"] = int(track.get("playcount") or 0) + 25
                 missing_tracks.append(track)
 
         local_artists = Counter(item["artist"] for item in downloads if item.get("artist"))
@@ -158,7 +248,12 @@ class InsightService:
         for artist in favorite_artists:
             local_count = local_artists.get(artist["name"], 0)
             if local_count < 3:
-                weak_coverage.append({"artist": artist["name"], "playcount": artist["playcount"], "local_tracks": local_count})
+                weak_coverage.append({
+                    "artist": artist["name"],
+                    "playcount": artist["playcount"],
+                    "local_tracks": local_count,
+                    "severity": int(artist["playcount"]) + max(0, 3 - local_count) * 10,
+                })
 
         local_albums = Counter((item["artist"], item["album"]) for item in downloads if item.get("album"))
         sparse_albums = [
@@ -206,7 +301,35 @@ class InsightService:
             "album_focused": album_focused,
             "shuffle_heavy": shuffle_heavy,
             "summary": f"{dominant_artist} led a {duration_minutes}-minute session.",
+            "label": self._session_label(
+                {
+                    "scrobble_count": scrobble_count,
+                    "discovery_ratio": discovery_ratio,
+                    "repeat_ratio": repeat_ratio,
+                    "album_focused": album_focused,
+                    "shuffle_heavy": shuffle_heavy,
+                }
+            ),
         }
+
+    def _session_label(self, session):
+        if session.get("album_focused"):
+            return "deep dive"
+        if session.get("repeat_ratio", 0) >= 0.45:
+            return "comfort repeat"
+        if session.get("discovery_ratio", 0) >= 0.75:
+            return "discovery run"
+        if session.get("shuffle_heavy"):
+            return "shuffle"
+        return "balanced"
+
+    def _digest_headline(self, sessions, top_artists, gaps):
+        if not sessions and not top_artists:
+            return "Sync listening history to generate your first digest."
+        leader = top_artists[0]["name"] if top_artists else "Your library"
+        gap_count = len(gaps.get("missing_top_tracks", []))
+        session_count = len(sessions)
+        return f"{leader} leads {session_count} recent sessions with {gap_count} high-value library gaps."
 
     def _build_digest(self, user, sessions):
         top_artists = get_top_artists_from_db(user, limit=5)

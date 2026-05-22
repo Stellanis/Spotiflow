@@ -70,8 +70,8 @@ Configure API keys, update intervals, and customize the look and feel of the app
 
 1.  **Clone the repository**:
     ```bash
-    git clone https://github.com/Stellanis/Spotify_scrobbler.git
-    cd Spotify_scrobbler
+    git clone https://github.com/Stellanis/Spotiflow.git
+    cd Spotiflow
     ```
 
 2.  **Configure Environment**:
@@ -96,7 +96,7 @@ This project includes a `docker-compose.nas.yml` optimized for NAS setups.
 
 1.  **Open Portainer** on your NAS.
 2.  **Create a new Stack**.
-3.  **Repository URL**: `https://github.com/Stellanis/Spotify_scrobbler.git`
+3.  **Repository URL**: `https://github.com/Stellanis/Spotiflow.git`
 4.  **Compose Path**: `docker-compose.nas.yml`
 5.  **Environment Variables**:
     -   `LASTFM_API_KEY`: Your Last.fm API Key
@@ -136,6 +136,10 @@ Downloaded music is organized automatically:
 | `SCROBBLE_UPDATE_INTERVAL` | Minutes between checks. | `30` |
 | `SCROBBLE_LIMIT_COUNT` | Number of recent tracks to check. | `20` |
 | `AUTO_DOWNLOAD` | `true` or `false`. | `true` |
+| `HOST_MUSIC_PATH` | Docker/NAS host path mounted to `/app/downloads`. | - |
+| `HOST_DATA_PATH` | Docker/NAS host path mounted to `/app/data`. | - |
+| `SPOTIFLOW_AUTH_TOKEN` | Optional bearer token required for mutating API calls when set. | - |
+| `SPOTIFLOW_CORS_ORIGINS` | Comma-separated allowed browser origins for direct backend calls. | `http://localhost:3001,http://localhost:5173` |
 
 ## 🤝 Contributing
 

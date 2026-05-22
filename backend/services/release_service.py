@@ -7,11 +7,13 @@ from database import (
     get_downloads,
     get_setting,
     get_top_artists_from_db,
+    get_release,
     list_release_watch_artists,
     list_releases,
     mark_job_failed,
     mark_job_running,
     mark_job_succeeded,
+    remove_release_watch_artist,
     set_feature_refresh_state,
     upsert_artist_release,
     upsert_release_watch_artist,
@@ -70,6 +72,35 @@ class ReleaseService:
 
         mark_release_state(release_id, field, value)
         return {"status": "updated", "release_id": release_id, "field": field, "value": value}
+
+    def get_watchlist(self):
+        return list_release_watch_artists(limit=100)
+
+    def add_watch_artist(self, artist, source="manual", weight=100):
+        upsert_release_watch_artist(artist, source, weight)
+        return {"status": "added", "artist": artist}
+
+    def remove_watch_artist(self, artist):
+        removed = remove_release_watch_artist(artist)
+        return {"status": "removed" if removed else "not_found", "artist": artist}
+
+    def queue_release_download(self, release_id):
+        release = get_release(release_id)
+        if not release:
+            return {"status": "not_found", "release_id": release_id}
+        from core import downloader_service
+
+        query = f"{release['artist']} - {release['title']}"
+        result = downloader_service.queue_download(
+            query,
+            artist=release["artist"],
+            title=release["title"],
+            album=release.get("title"),
+            image_url=release.get("image_url"),
+        )
+        if result.get("status") == "queued":
+            self.update_release_state(release_id, "downloaded", True)
+        return result
 
     def _build_watchlist(self, user):
         seen = set()

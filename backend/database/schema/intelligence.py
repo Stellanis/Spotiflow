@@ -120,6 +120,7 @@ def create_intelligence_schema(cursor):
             repeat_ratio REAL DEFAULT 0,
             album_focused INTEGER DEFAULT 0,
             shuffle_heavy INTEGER DEFAULT 0,
+            label TEXT,
             summary TEXT,
             created_at TEXT NOT NULL,
             UNIQUE(username, started_at, finished_at)
@@ -127,6 +128,10 @@ def create_intelligence_schema(cursor):
         """
     )
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_username_time ON listening_sessions(username, started_at DESC)")
+    cursor.execute("PRAGMA table_info(listening_sessions)")
+    session_columns = [info[1] for info in cursor.fetchall()]
+    if "label" not in session_columns:
+        cursor.execute("ALTER TABLE listening_sessions ADD COLUMN label TEXT")
 
     cursor.execute(
         """
@@ -160,3 +165,17 @@ def create_intelligence_schema(cursor):
     cursor.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_ignored_items_unique ON ignored_items(username, item_type, ifnull(artist, ''), ifnull(title, ''), ifnull(album, ''))"
     )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS insight_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            range_key TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(username, range_key)
+        )
+        """
+    )
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_insight_snapshots_user_range ON insight_snapshots(username, range_key)")

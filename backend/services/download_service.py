@@ -11,14 +11,15 @@ from database import (
 
 
 class DownloadCoordinator:
-    def queue(self, downloader, query, artist=None, title=None, album=None, image_url=None):
+    def queue(self, downloader, query, artist=None, title=None, album=None, image_url=None, parent_job_id=None):
         existing_track = None
         if artist and title:
-            existing_track = find_download_by_track(artist, title, album=album)
+            existing_track = find_download_by_track(artist, title, album=album, statuses=["completed", "pending"])
         if existing_track:
+            message = "Track already downloaded" if existing_track.get("status") == "completed" else f"Track already {existing_track.get('status')}"
             return {
                 "status": "skipped",
-                "message": "Track already downloaded",
+                "message": message,
                 "query": existing_track["query"],
             }
 
@@ -36,6 +37,7 @@ class DownloadCoordinator:
             title=title,
             album=album,
             payload={"image_url": image_url},
+            parent_job_id=parent_job_id,
         )
         downloader.enqueue_job(
             {

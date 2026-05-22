@@ -1,6 +1,7 @@
 import os
 
 from .connection import get_connection, get_db_path
+from .migrations import run_migrations
 from .schema import SCHEMA_BUILDERS
 
 
@@ -15,3 +16,4 @@ def init_db():
         for builder in SCHEMA_BUILDERS:
             builder(cursor)
         conn.commit()
+        run_migrations(conn)

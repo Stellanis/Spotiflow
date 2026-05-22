@@ -7,6 +7,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { api } from '../lib/apiClient';
 
 function MetricCard({ label, value, hint }) {
     return (
@@ -24,24 +25,28 @@ export default function InsightsPage() {
     const [albums, setAlbums] = useState(null);
     const [timecapsule, setTimecapsule] = useState(null);
     const [gaps, setGaps] = useState(null);
+    const [digest, setDigest] = useState(null);
+    const [activeTab, setActiveTab] = useState('digest');
     const [loading, setLoading] = useState(true);
     const [queueing, setQueueing] = useState({});
 
     const load = async () => {
         setLoading(true);
         try {
-            const [overviewRes, sessionsRes, albumsRes, capsuleRes, gapsRes] = await Promise.all([
+            const [overviewRes, sessionsRes, albumsRes, capsuleRes, gapsRes, digestRes] = await Promise.all([
                 axios.get('/api/insights/overview'),
                 axios.get('/api/insights/sessions'),
                 axios.get('/api/insights/albums'),
                 axios.get('/api/insights/timecapsule'),
                 axios.get('/api/gaps'),
+                api.get('/insights/digest').catch(() => null),
             ]);
             setOverview(overviewRes.data);
             setSessions(sessionsRes.data.items || []);
             setAlbums(albumsRes.data);
             setTimecapsule(capsuleRes.data);
             setGaps(gapsRes.data);
+            setDigest(digestRes);
         } catch (error) {
             console.error('Failed to load insights', error);
         } finally {
@@ -79,7 +84,7 @@ export default function InsightsPage() {
                 artist: track.artist,
                 title: track.title,
                 album: track.album || '',
-                reason: 'Ignored from insight surface',
+                reason: track.reason || 'not_needed',
             });
             setGaps((previous) => ({
                 ...previous,
@@ -91,6 +96,21 @@ export default function InsightsPage() {
             toast.error(`Failed to ignore ${track.title}`);
         }
     };
+
+    const queueHighPriorityGaps = async () => {
+        const tracks = (gaps?.missing_top_tracks || []).filter((item) => (item.severity || 0) >= 30).slice(0, 10);
+        if (!tracks.length || !confirm(`Queue ${tracks.length} high-priority missing tracks?`)) return;
+        for (const track of tracks) {
+            await queueGapTrack(track);
+        }
+    };
+
+    const tabs = [
+        ['digest', 'Digest'],
+        ['sessions', 'Sessions'],
+        ['albums', 'Albums'],
+        ['gaps', 'Gaps'],
+    ];
 
     return (
         <div className="space-y-8">
@@ -120,24 +140,42 @@ export default function InsightsPage() {
                 <EmptyState title="Insights unavailable" description="Configure Last.fm and run a sync to generate your first sessions and album journeys." />
             ) : (
                 <>
+                    <div className="flex flex-wrap gap-2 rounded-full border border-white/10 bg-white/[0.04] p-2">
+                        {tabs.map(([id, label]) => (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => setActiveTab(id)}
+                                className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${activeTab === id ? 'bg-spotify-green text-black' : 'text-spotify-grey hover:bg-white/[0.06] hover:text-white'}`}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+
                     <div className="grid gap-4 md:grid-cols-3">
                         <MetricCard label="Sessions" value={overview.session_count || 0} hint="Auto-detected listening sessions from your scrobbles" />
                         <MetricCard label="Longest recent session" value={`${overview.longest_session?.duration_minutes || 0} min`} hint={overview.longest_session?.dominant_artist || 'No recent session'} />
                         <MetricCard label="Discovery ratio leader" value={`${Math.round((overview.best_discovery_session?.discovery_ratio || 0) * 100)}%`} hint={overview.best_discovery_session?.summary || 'No discovery sessions yet'} />
                     </div>
 
-                    <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
-                        <SectionHeader title="Weekly digest" description={overview.digest?.summary} />
+                    {activeTab === 'digest' ? <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
+                        <SectionHeader title="Digest" description={digest?.headline || overview.digest?.summary} />
                         <div className="mt-5 grid gap-3 md:grid-cols-3">
-                            {(overview.digest?.highlights || []).map((item) => (
-                                <div key={item} className="rounded-3xl border border-white/10 bg-black/20 p-4 text-sm text-white/85">
-                                    {item}
+                            {(digest?.cards || []).map((item) => (
+                                <div key={item.id} className="rounded-3xl border border-white/10 bg-black/20 p-4 text-sm text-white/85">
+                                    <div className="text-xs uppercase tracking-[0.18em] text-spotify-green">{item.type}</div>
+                                    <div className="mt-2 font-medium text-white">{item.title}</div>
+                                    <div className="mt-1 text-spotify-grey">{item.metric}</div>
                                 </div>
                             ))}
+                            {(digest?.cards || []).length === 0 ? (overview.digest?.highlights || []).map((item) => (
+                                <div key={item} className="rounded-3xl border border-white/10 bg-black/20 p-4 text-sm text-white/85">{item}</div>
+                            )) : null}
                         </div>
-                    </div>
+                    </div> : null}
 
-                    <div className="grid gap-6 xl:grid-cols-2">
+                    {activeTab === 'sessions' ? <div className="grid gap-6 xl:grid-cols-2">
                         <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
                             <SectionHeader title="Recent sessions" description="Grouped automatically using your scrobble timeline." />
                             <div className="mt-5 space-y-3">
@@ -189,9 +227,9 @@ export default function InsightsPage() {
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </div> : null}
 
-                    <div className="grid gap-6 xl:grid-cols-2">
+                    {activeTab === 'albums' ? <div className="grid gap-6 xl:grid-cols-2">
                         <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
                             <SectionHeader title="Time capsule" description="Past eras and seasonal patterns resurfacing from your library." />
                             <div className="mt-5 space-y-3">
@@ -217,10 +255,18 @@ export default function InsightsPage() {
                                 ))}
                             </div>
                         </div>
-                    </div>
+                    </div> : null}
 
-                    <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
-                        <SectionHeader title="Gap finder" description="Top missing tracks, thin artist coverage, and likely collection holes." />
+                    {activeTab === 'gaps' ? <div className="rounded-[2rem] border border-white/10 bg-white/[0.04] p-6">
+                        <SectionHeader
+                            title="Gap finder"
+                            description="Top missing tracks, thin artist coverage, and likely collection holes."
+                            actions={
+                                <button type="button" onClick={queueHighPriorityGaps} className="rounded-full bg-spotify-green px-4 py-2 text-xs font-medium text-black">
+                                    Queue high priority
+                                </button>
+                            }
+                        />
                         <div className="mt-5 grid gap-6 xl:grid-cols-3">
                             <div>
                                 <div className="mb-2 text-sm font-medium text-white">Missing top tracks</div>
@@ -240,7 +286,7 @@ export default function InsightsPage() {
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => ignoreGapTrack(item)}
+                                                    onClick={() => ignoreGapTrack({ ...item, reason: 'not_needed' })}
                                                     className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-white/75"
                                                 >
                                                     Ignore
@@ -272,7 +318,7 @@ export default function InsightsPage() {
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </div> : null}
                 </>
             )}
         </div>

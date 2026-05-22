@@ -103,11 +103,17 @@ export function DiscoverTrackCard({
                     <h3 className="font-semibold truncate text-sm text-white leading-tight">{track.title}</h3>
                     <p className="text-spotify-grey truncate text-xs mt-0.5">{track.artist}</p>
 
-                    {track.reason && (
+                    {(track.primary_reason || track.reason || track.recommended_because) && (
                         <p className="text-xs text-spotify-green/70 italic truncate mt-1 leading-tight">
-                            {track.reason}
+                            {track.primary_reason || track.reason || track.recommended_because}
                         </p>
                     )}
+
+                    {track.confidence_label ? (
+                        <div className="mt-1 text-[10px] uppercase tracking-[0.16em] text-white/35">
+                            {track.confidence_label} confidence
+                        </div>
+                    ) : null}
 
                     {track.tags && track.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1.5">

@@ -43,8 +43,8 @@ class DownloaderService:
             # Return a copy to avoid race conditions during iteration by caller
             return list(self.active_downloads)
 
-    def queue_download(self, query: str, artist: str = None, title: str = None, album: str = None, image_url: str = None):
-        result = download_coordinator.queue(self, query, artist=artist, title=title, album=album, image_url=image_url)
+    def queue_download(self, query: str, artist: str = None, title: str = None, album: str = None, image_url: str = None, parent_job_id: int = None):
+        result = download_coordinator.queue(self, query, artist=artist, title=title, album=album, image_url=image_url, parent_job_id=parent_job_id)
         if result["status"] == "queued":
             logger.info(f"Queued download: {query}")
         return result

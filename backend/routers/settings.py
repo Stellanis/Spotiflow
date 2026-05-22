@@ -4,6 +4,7 @@ import os
 from core import scheduler, logger
 from database import get_all_settings, set_setting, get_setting
 from tasks import check_new_scrobbles
+from schemas.settings import SettingsResponse
 
 router = APIRouter(tags=["settings"])
 
@@ -25,7 +26,7 @@ class SettingsRequest(BaseModel):
     enrichment_enabled: bool = None
     releases_enabled: bool = None
 
-@router.get("/settings")
+@router.get("/settings", response_model=SettingsResponse)
 def get_settings():
     settings = get_all_settings()
     
